@@ -29,6 +29,11 @@ export function createBridge(pi, { listSessions: discoverSessions = async () => 
       streaming = undefined; completed = []; tools = new Map(); compacting = false; notices = []; closed = false;
     }
     ctx = context;
+    // At run boundaries Pi's branch is authoritative. Other message_end hooks can
+    // replace messages after our handler, so temporary copies may never match it exactly.
+    if (['agent_start', 'agent_end', 'agent_settled'].includes(event.type)) {
+      streaming = undefined; completed = [];
+    }
     if (event.type === 'agent_start') { tools.clear(); notices = []; startedAt ??= now(); }
     if (['agent_end', 'agent_settled'].includes(event.type) && startedAt !== undefined) {
       lastDurationMs = Math.max(0, now() - startedAt); startedAt = undefined;
@@ -51,7 +56,6 @@ export function createBridge(pi, { listSessions: discoverSessions = async () => 
     }
     if (event.type === 'session_compact' || event.type === 'session_compact_failed') compacting = false;
     if (event.type === 'session_tree') { streaming = undefined; completed = []; tools.clear(); }
-    if (event.type === 'agent_settled') streaming = undefined;
     publish();
   }
 

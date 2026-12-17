@@ -30,7 +30,7 @@ const bridge = createBridge(f.pi, {
 bridge.update({ type: 'session_start' }, f.ctx);
 f.pi.sendUserMessage = (text, options) => {
   f.state.calls.push(['submit', text, options.deliverAs]);
-  f.state.entries.push({ type: 'message', id: String(f.state.entries.length), message: { role: 'user', content: text } });
+  f.state.entries.push({ type: 'message', id: String(f.state.entries.length), timestamp: new Date().toISOString(), message: { role: 'user', content: text, timestamp: Date.now() } });
 };
 const server = await startServer(bridge);
 const chrome = spawn(process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
@@ -79,6 +79,17 @@ try {
   const input = () => evaluate("document.getElementById('prompt').value");
   await cdp('Runtime.enable'); await cdp('Page.enable');
   await cdp('Network.enable'); await cdp('Log.enable');
+  // Chrome's offline emulation does not close an already-open SSE response.
+  // Abort that fetch as well to exercise the real disconnect/reconnect path.
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = (input, options) => {
+      if (input !== '/api/events') return originalFetch(input, options);
+      const controller = new AbortController();
+      window.disconnectEvents = () => controller.abort();
+      return originalFetch(input, { ...options, signal: controller.signal });
+    };
+  ` });
   await viewport(1440, 1000);
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await cdp('Page.navigate', { url: server.url });
@@ -422,19 +433,30 @@ try {
   bridge.update({ type: 'agent_start' }, f.ctx);
   await until(() => evaluate("document.getElementById('run-timing').textContent.startsWith('Elapsed ')"), 'live elapsed time');
   await until(() => evaluate("!document.getElementById('run-timing').textContent.startsWith('Elapsed 0s')"), 'elapsed timer ticks');
+  await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await evaluate('window.disconnectEvents()');
+  await until(() => evaluate("document.getElementById('status').textContent === 'Disconnected'"), 'disconnected during work');
+  assert.equal(await evaluate("document.getElementById('prompt').disabled"), false);
+  assert.equal(await evaluate("document.getElementById('send').disabled"), true);
+  await evaluate("document.getElementById('prompt').focus()");
+  await cdp('Input.insertText', { text: 'Draft edited while offline' });
+  await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await until(() => evaluate("document.getElementById('status').textContent === 'Thinking…'"), 'reconnected during work');
+  assert.equal(await input(), 'Draft edited while offline');
+  await evaluate("document.getElementById('prompt').value = ''");
   const chatSnippet = 'function greet(name) {\n\treturn `<Hello, ${name}>`;\n}\n\n// café\n';
   const unfinishedSnippet = 'echo "still streaming"';
   const responseMarkdown = `## Inspecting the project\nThe browser shares this Pi session.\n\n\`\`\`js\n${chatSnippet}\`\`\`\n\n\`\`\`sh\n${unfinishedSnippet}`;
   const reasoningMarkdown = 'Inspect the **current branch**.\n\nKeep indentation:\n  - first step\n  - second step';
-  bridge.update({
-    type: 'message_update', message: {
+  const liveMessage = {
+      timestamp: Date.now(),
       role: 'assistant', content: [
         { type: 'thinking', thinking: reasoningMarkdown },
         { type: 'text', text: responseMarkdown },
         { type: 'toolCall', id: 'c1', name: 'read', arguments: { path: 'src/main.ts' } },
       ]
-    }
-  }, f.ctx);
+  };
+  bridge.update({ type: 'message_update', message: liveMessage }, f.ctx);
   bridge.update({ type: 'tool_execution_update', toolCallId: 'c1', toolName: 'read', partialResult: { content: [{ type: 'text', text: 'export function main() {}' }] } }, f.ctx);
   await until(() => evaluate("document.querySelector('.tool-card') !== null"), 'streaming tool card');
   assert.equal(await evaluate("document.getElementById('expand').textContent"), 'Expand tool details');
@@ -464,8 +486,11 @@ try {
   await until(() => evaluate("getComputedStyle(document.getElementById('status')).animationName === 'none'"), 'reduced motion');
   assert.equal(await evaluate("document.getElementById('status').textContent"), 'Thinking…');
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await evaluate("document.getElementById('transcript').scrollTop = 0");
+  await pause(100);
   await evaluate("document.getElementById('expand').click()");
   assert.equal(await evaluate("document.querySelector('.tool-card').open"), true);
+  assert.ok(await evaluate("(() => { const t = document.getElementById('transcript'); return t.scrollHeight > t.clientHeight && t.scrollHeight - t.scrollTop - t.clientHeight < 2; })()"), 'expand scrolls to the end even when previously reading older content');
   await verifyCodeCopy('.tool-body .code-block:last-child', 'export function main() {}');
   await cdp('Page.captureScreenshot', { format: 'png' }).then(result => writeFile(`${out}/desktop-active.png`, Buffer.from(result.data, 'base64')));
   for (const theme of ['dark', 'light']) {
@@ -485,17 +510,25 @@ try {
   }
   await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await until(() => f.state.calls.some(c => c[0] === 'abort'), 'escape abort');
+  const stoppedMessage = { ...liveMessage, stopReason: 'aborted', durationMs: Date.now() - liveMessage.timestamp, errorMessage: 'This operation was aborted' };
+  bridge.update({ type: 'message_end', message: stoppedMessage }, f.ctx);
+  f.state.entries.push({ type: 'message', id: 'stopped-reply', timestamp: new Date().toISOString(), message: stoppedMessage });
   f.state.idle = true;
   bridge.update({ type: 'agent_end' }, f.ctx);
   await until(() => evaluate("!document.getElementById('compact').disabled"), 'idle controls');
   assert.equal(await evaluate("document.getElementById('status').textContent"), 'Ready');
   assert.match(await evaluate("document.getElementById('run-timing').textContent"), /^Duration /);
   assert.equal(await evaluate("getComputedStyle(document.getElementById('status')).animationName"), 'none');
+  await until(() => evaluate("document.querySelector('.message.assistant .task-timing')?.textContent.includes('Duration ')"), 'stopped reply duration');
+  assert.equal(await evaluate("document.getElementById('transcript').textContent.includes('This operation was aborted')"), false);
+  const historyTiming = await evaluate("[...document.querySelectorAll('.task-timing')].map(node => node.textContent)");
+  assert.equal(await evaluate("[...document.querySelectorAll('.task-timing time')].every(node => node.textContent === new Date(node.dateTime).toLocaleString() && node.dateTime.endsWith('Z'))"), true);
   await evaluate("document.getElementById('compact').click(); document.getElementById('compact-instructions').value = 'Keep decisions'; document.querySelector('#compact-form button[type=submit]').click()");
   await until(() => f.state.calls.some(c => c[0] === 'compact' && c[1] === 'Keep decisions'), 'compaction');
   f.state.compaction.onComplete({});
   await cdp('Page.reload');
   await until(() => evaluate("document.getElementById('connection')?.textContent === 'Connected' && document.querySelector('.tool-card')"), 'reload reconnect');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.task-timing')].map(node => node.textContent)"), historyTiming, 'history timing survives reload from Pi data');
   assert.match(await evaluate("document.getElementById('run-timing').textContent"), /^Duration /);
   assert.equal(f.state.calls.filter(c => c[0] === 'submit').length, 2, 'reload must not replay prompts');
   await evaluate("document.getElementById('prompt').focus()");
@@ -680,6 +713,18 @@ try {
   await slash('/quit'); await commandDialog('Quit Pi'); await closeCommand();
   assert.equal(f.state.calls.some(call => call[0] === 'shutdown'), false, 'dismissal never shuts down Pi');
   results.push({ test: 'Slash command discovery, shared pickers, unclipped focus rings on desktop/mobile, explicit thinking, rename, tools, session views, terminal handoff, autocomplete, and unknown-command safety', status: 'pass' });
+  // An unpersisted cancellation must never move to the end of the next task.
+  bridge.update({ type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'aborted', errorMessage: 'This operation was aborted' } }, f.ctx);
+  f.state.idle = false;
+  bridge.update({ type: 'agent_start' }, f.ctx);
+  f.state.entries.push({ type: 'message', id: 'after-stop', timestamp: '2026-12-17T10:00:00.000Z', message: { role: 'user', content: 'Work after stopping' } });
+  bridge.update({ type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: 'New work is underway' }] } }, f.ctx);
+  await until(() => evaluate("document.querySelector('.message.assistant:last-child')?.textContent.includes('New work is underway')"), 'new work after cancellation');
+  assert.equal(await evaluate("document.getElementById('transcript').textContent.includes('This operation was aborted')"), false);
+  assert.equal(await evaluate("document.querySelector('.message.assistant:last-child .danger') !== null"), false);
+  f.state.idle = true;
+  bridge.update({ type: 'agent_settled' }, f.ctx);
+  results.push({ test: 'Pi history timing survives reload, offline prompt editing preserves drafts, expand scrolls to the end, and stopping does not leave a stale abort error', status: 'pass' });
   const section = '6-tools-delegation-policies-and-extensibility';
   const filler = Array(35).fill('Paragraph for anchor scrolling.\n').join('\n');
   const tokenlessPreview = `${server.origin}/preview.html?${new URLSearchParams({ path: 'root/other notes.md', cwd: `${profile}/explorer` })}#destination`;

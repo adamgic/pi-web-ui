@@ -43,6 +43,15 @@ function el(tag, text, className) {
   return node;
 }
 function prose(text) { return renderProse(text, { token, cwd: view?.session.cwd }); }
+function taskTime(label, timestamp, durationMs) {
+  const row = el('p', undefined, 'task-timing');
+  const time = el('time', new Date(timestamp).toLocaleString());
+  time.dateTime = timestamp;
+  time.title = timestamp;
+  row.append(`${label} `, time);
+  if (durationMs !== undefined) row.append(` · Duration ${formatDuration(durationMs)}`);
+  return row;
+}
 function detail(key, title, contents, className, copyText, copyLabel) {
   const node = el('details', undefined, className);
   node.open = opened.get(key) ?? expanded;
@@ -76,8 +85,11 @@ function renderTranscript() {
       if (item.thinking) message.append(detail(`${item.key}:thinking`, el('span', 'Reasoning'), prose(item.thinking), 'thinking-card', item.thinking, 'reasoning'));
       if (item.text) message.append(item.type === 'user' ? el('div', item.text, 'prose') : prose(item.text));
       if (item.error) message.append(el('p', item.error, 'danger'));
+      if (item.stopped && !item.finishedAt) message.append(el('p', 'Stopped', 'task-timing'));
       if (item.text) message.append(copyButton(item.type === 'assistant' ? 'response' : 'message', item.text,
         `quiet copy-content ${item.type === 'assistant' ? 'copy-response' : 'copy-message'}`, item.type === 'assistant' ? 'Response Markdown' : 'Message'));
+      if (item.startedAt) message.append(taskTime('Started', item.startedAt));
+      if (item.finishedAt) message.append(taskTime(item.stopped ? 'Stopped' : 'Finished', item.finishedAt, item.durationMs));
       fragment.append(message);
     }
   }
@@ -89,7 +101,7 @@ function renderNavigation() {
 }
 function controls() {
   document.querySelectorAll('[data-control]').forEach(button => { button.disabled = !online || pending; });
-  prompt.disabled = !online || Boolean(view?.switching);
+  prompt.disabled = false;
   if (view) {
     $('abort').disabled = !online || !(view.busy || view.compacting);
     $('send').textContent = view.busy ? 'Steer ↑' : 'Send ↑';
@@ -131,7 +143,8 @@ function render() {
   if (id !== selectedConversation) {
     if (selectedConversation !== undefined) drafts.set(selectedConversation, historyNavigation?.draft.text ?? prompt.value);
     historyNavigation = undefined;
-    prompt.value = drafts.get(id) || '';
+    // Keep a draft typed before the first connection as well as drafts across reconnects.
+    prompt.value = drafts.get(id) ?? (selectedConversation === undefined ? prompt.value : '');
     sessions = []; filterSessions();
     selectedConversation = id; following = true; opened.clear();
   }
@@ -302,6 +315,11 @@ $('expand').onclick = () => {
   expanded = !expanded; opened.clear();
   transcript.querySelectorAll('details').forEach(node => { node.open = expanded; });
   $('expand').textContent = `${expanded ? 'Collapse' : 'Expand'} tool details`;
+  if (expanded) {
+    following = true;
+    transcript.scrollTop = transcript.scrollHeight;
+    $('latest').hidden = true;
+  }
 };
 $('latest').onclick = () => { following = true; transcript.scrollTop = transcript.scrollHeight; $('latest').hidden = true; };
 transcript.onscroll = () => { following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 60; $('latest').hidden = following; };

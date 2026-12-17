@@ -17,7 +17,15 @@ export function usageOf(view) {
 export function transcriptOf(view) {
   const items = [];
   const calls = new Map();
-  function add(message, key, streaming = false) {
+  let task;
+  function finishTask(active = false) {
+    if (!task || active || !task.lastReply || task.lastReply.streaming) return;
+    const { message, item, endedAt } = task.lastReply;
+    if (!['stop', 'length', 'error', 'aborted'].includes(message.stopReason) || endedAt === undefined) return;
+    item.finishedAt = new Date(endedAt).toISOString();
+    if (task.startedAt !== undefined) item.durationMs = Math.max(0, endedAt - task.startedAt);
+  }
+  function add(message, key, streaming = false, timestamp) {
     if (message.role === 'system' || (message.role === 'custom' && message.display === false)) return;
     if (message.role === 'toolResult') {
       let tool = calls.get(message.toolCallId);
@@ -26,12 +34,29 @@ export function transcriptOf(view) {
       return;
     }
     if (message.role !== 'assistant') {
-      items.push({ key, type: message.role === 'user' ? 'user' : 'notice', text: textContent(message.content) });
+      const item = { key, type: message.role === 'user' ? 'user' : 'notice', text: textContent(message.content) };
+      if (message.role === 'user') {
+        finishTask();
+        // The entry timestamp is when Pi consumed the prompt, excluding time in its queue.
+        const startedAt = timestampMs(timestamp) ?? timestampMs(message.timestamp);
+        task = { startedAt };
+        if (startedAt !== undefined) item.startedAt = new Date(startedAt).toISOString();
+      }
+      items.push(item);
       return;
     }
-    items.push({ key, type: 'assistant', text: textContent(message.content),
+    const item = { key, type: 'assistant', text: textContent(message.content),
       thinking: message.content.filter(block => block.type === 'thinking').map(block => block.thinking).join('\n'),
-      streaming, error: message.errorMessage || (['error', 'aborted'].includes(message.stopReason) ? message.stopReason : '') });
+      streaming, stopped: message.stopReason === 'aborted',
+      error: message.stopReason === 'aborted' ? '' : message.errorMessage || (message.stopReason === 'error' ? 'error' : '') };
+    items.push(item);
+    if (task) {
+      const responseStart = timestampMs(message.timestamp);
+      // Assistant timestamps mark request START, not completion. Never use them alone as finish times.
+      const endedAt = responseStart !== undefined && Number.isFinite(message.durationMs) && message.durationMs >= 0
+        ? timestampMs(responseStart + message.durationMs) : timestampMs(timestamp);
+      task.lastReply = { message, item, streaming, endedAt };
+    }
     for (const block of message.content) {
       if (block.type !== 'toolCall') continue;
       const tool = { key: `${key}:${block.id}`, type: 'tool', name: block.name, args: block.arguments,
@@ -40,12 +65,13 @@ export function transcriptOf(view) {
     }
   }
   for (const entry of view.entries) {
-    if (entry.type === 'message') add(entry.message, entry.id);
+    if (entry.type === 'message') add(entry.message, entry.id, false, entry.timestamp);
     else if (entry.type === 'custom_message' && entry.display) add({ role: 'custom', content: entry.content }, entry.id);
     else if (entry.type === 'compaction' || entry.type === 'branch_summary') items.push({ key: entry.id, type: 'compaction', text: entry.summary });
   }
   view.completed.forEach((message, index) => add(message, `pending:${index}`));
   if (view.streaming) add(view.streaming, 'streaming', true);
+  finishTask(view.busy || view.timing?.running);
   for (const slot of view.tools) {
     let tool = calls.get(slot.callId);
     if (!tool) { tool = { key: `live:${slot.callId}`, type: 'tool', name: slot.name }; items.push(tool); }
@@ -53,6 +79,12 @@ export function transcriptOf(view) {
     Object.assign(tool, { status: slot.status, args: slot.args ?? tool.args, output: slot.output ?? tool.output });
   }
   return items;
+}
+
+function timestampMs(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const milliseconds = new Date(value).getTime();
+  return Number.isFinite(milliseconds) ? milliseconds : undefined;
 }
 
 export function formatDuration(milliseconds) {
