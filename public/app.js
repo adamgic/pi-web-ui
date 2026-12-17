@@ -1,5 +1,5 @@
 import { prose as renderProse } from './prose.js';
-import { usageOf, transcriptOf, formatDuration } from './view.js';
+import { usageOf, transcriptOf, formatDuration, formatDateTime } from './view.js';
 import { createExplorer } from './explorer.js';
 import { copyValue, copyableCode, copyButton } from './copy.js';
 import { setupSidebar } from './sidebar.js';
@@ -45,10 +45,10 @@ function el(tag, text, className) {
 function prose(text) { return renderProse(text, { token, cwd: view?.session.cwd }); }
 function taskTime(label, timestamp, durationMs) {
   const row = el('p', undefined, 'task-timing');
-  const time = el('time', new Date(timestamp).toLocaleString());
+  const time = el('time', formatDateTime(timestamp));
   time.dateTime = timestamp;
-  time.title = timestamp;
-  row.append(`${label} `, time);
+  time.title = `${formatDateTime(timestamp, 'UTC')} UTC`;
+  row.append(`${label} · `, time);
   if (durationMs !== undefined) row.append(` · Duration ${formatDuration(durationMs)}`);
   return row;
 }
@@ -88,9 +88,13 @@ function renderTranscript() {
       if (item.stopped && !item.finishedAt) message.append(el('p', 'Stopped', 'task-timing'));
       if (item.text) message.append(copyButton(item.type === 'assistant' ? 'response' : 'message', item.text,
         `quiet copy-content ${item.type === 'assistant' ? 'copy-response' : 'copy-message'}`, item.type === 'assistant' ? 'Response Markdown' : 'Message'));
-      if (item.startedAt) message.append(taskTime('Started', item.startedAt));
       if (item.finishedAt) message.append(taskTime(item.stopped ? 'Stopped' : 'Finished', item.finishedAt, item.durationMs));
       fragment.append(message);
+      if (item.startedAt) {
+        const started = taskTime('Started', item.startedAt);
+        started.classList.add('task-start');
+        fragment.append(started);
+      }
     }
   }
   transcript.replaceChildren(items.length ? fragment : welcome);
@@ -150,6 +154,8 @@ function render() {
   }
 
   $('cwd').textContent = view.session.displayCwd || view.session.cwd;
+  $('git-info').hidden = !view.session.gitBranch;
+  $('git-branch').textContent = view.session.gitBranch || '';
   explorer.setWorkingDirectory(view.session.cwd);
   $('session-model').textContent = view.model?.modelId || 'None selected';
   $('session-model').disabled = !view.model;
@@ -157,7 +163,7 @@ function render() {
   const messages = transcriptOf(view).filter(item => ['user', 'assistant'].includes(item.type));
   renderMetadata($('session-details'), [
     ['Session ID', view.session.id],
-    ['Created', view.session.created ? new Date(view.session.created).toLocaleString() : 'Unknown'],
+    ['Created', formatDateTime(view.session.created)],
     ['Branch messages', messages.length],
     ['Provider', view.model?.provider || 'None selected'],
         ['Session file', view.session.file || 'In memory'],
@@ -258,7 +264,7 @@ function filterSessions() {
   const choices = sessions.map(session => {
     const current = session.id === selectedConversation;
     return { value: session.path, title: session.name, selected: current, disabled: current, search: session.id,
-      description: `${current ? 'Current · ' : ''}${session.messageCount} messages · ${new Date(session.modified).toLocaleString()}` };
+      description: `${current ? 'Current · ' : ''}${session.messageCount} messages · ${formatDateTime(session.modified)}` };
   });
   const buttons = renderChoices($('session-list'), choices, { query: $('session-search').value, empty: 'No saved sessions match. New sessions appear after Pi saves them.',
     onSelect: async item => { if (await run('switch-session', { path: item.value })) $('session-dialog').close(); },

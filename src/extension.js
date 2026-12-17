@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createBridge } from './bridge.mjs';
 import { startServer } from './server.mjs';
 import { createTransport, handoffs } from './transport.mjs';
+import { watchGitBranch } from './git.mjs';
 
 function openBrowser(url) {
   const [command, args] = process.platform === 'darwin' ? ['open', [url]]
@@ -29,12 +30,18 @@ export default function webUI(pi, { listSessions, readChangelog } = {}) {
   let web;
   let starting;
   let generation = 0;
+  let stopGit;
+  function startGit(ctx) {
+    stopGit?.();
+    stopGit = watchGitBranch(pi, ctx.cwd, branch => bridge.setGitBranch(branch));
+  }
   pi.registerFlag('web-ui', { type: 'boolean', default: false, description: 'Start the browser UI with this Pi session' });
   pi.registerFlag('web-ui-port', { type: 'string', default: '0', description: 'Local browser port (0 selects a free port)' });
   pi.registerFlag('web-ui-no-open', { type: 'boolean', default: false, description: 'Print the browser URL without opening it' });
 
   async function stop() {
     generation++;
+    stopGit?.(); stopGit = undefined;
     if (starting) await starting;
     web = undefined;
     await transport.close();
@@ -51,6 +58,7 @@ export default function webUI(pi, { listSessions, readChangelog } = {}) {
           if (generation !== version) { await server.close(); return; }
           web = server;
           transport.server = server;
+          startGit(ctx);
         })().finally(() => { starting = undefined; });
       }
       await starting;
@@ -76,6 +84,7 @@ export default function webUI(pi, { listSessions, readChangelog } = {}) {
           transport = transfer.transport;
           transport.attach(bridge);
           web = transport.server;
+          startGit(ctx);
           handoffs.delete(id);
           return;
         }
@@ -135,6 +144,7 @@ export default function webUI(pi, { listSessions, readChangelog } = {}) {
   pi.on('session_start', async (event, ctx) => {
     bridgeClosed = false;
     bridge.update(event, ctx);
+    if (web) startGit(ctx);
     if (['new', 'resume'].includes(event.reason) && [...handoffs.values()].some(item => item.previousFile === event.previousSessionFile && item.cwd === ctx.cwd)) return;
     if (pi.getFlag('web-ui') && ctx.mode === 'tui') {
       try { await start(ctx); } catch (error) { ctx.ui.notify(`Web UI: ${error.message}`, 'error'); }
@@ -147,6 +157,7 @@ export default function webUI(pi, { listSessions, readChangelog } = {}) {
   }
   pi.on('session_shutdown', async () => {
     bridgeClosed = true;
+    stopGit?.(); stopGit = undefined;
     if (!transferring) await stop();
     bridge.close();
   });

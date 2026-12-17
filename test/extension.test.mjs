@@ -15,6 +15,10 @@ test('extension has no factory side effects; commands start/stop, sessions clean
   const urls = f.state.notices.map(item => item.text.match(/http:\/\/\S+/)?.[0]).filter(Boolean);
   assert.equal(urls.length, 2); assert.equal(urls[0], urls[1]);
   assert.equal((await fetch(urls[0])).status, 200);
+  const launch = new URL(urls[0]);
+  const headers = { Authorization: `Bearer ${new URLSearchParams(launch.hash.slice(1)).get('token')}` };
+  const snapshot = await fetch(`${launch.origin}/api/state`, { headers }).then(response => response.json());
+  assert.equal(snapshot.session.gitBranch, 'main');
   await command('stop'); await assert.rejects(fetch(urls[0]));
   await command('url');
   const next = f.state.notices.at(-1).text.match(/http:\/\/\S+/)[0];

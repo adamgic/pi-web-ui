@@ -94,6 +94,15 @@ try {
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await cdp('Page.navigate', { url: server.url });
   await until(() => evaluate("document.getElementById('connection')?.textContent === 'Connected'"), 'UI connection');
+  bridge.setGitBranch('feature/sidebar');
+  await until(() => evaluate("document.getElementById('git-branch').textContent === 'feature/sidebar'"), 'Git branch in sidebar');
+  assert.equal(await evaluate("document.getElementById('cwd').nextElementSibling.id"), 'git-info');
+  assert.equal(await evaluate("document.getElementById('git-info').hidden"), false);
+  bridge.setGitBranch('Detached HEAD (abc1234)');
+  await until(() => evaluate("document.getElementById('git-branch').textContent === 'Detached HEAD (abc1234)'"), 'detached HEAD update');
+  bridge.setGitBranch(null);
+  await until(() => evaluate("document.getElementById('git-info').hidden"), 'no repository hides branch');
+  bridge.setGitBranch('main');
   const paneWidths = () => evaluate("({sidebar: document.getElementById('sidebar').getBoundingClientRect().width, main: document.querySelector('.workspace > main').getBoundingClientRect().width})");
   const originalPanes = await paneWidths();
   const divider = await evaluate("(() => { const r = document.getElementById('sidebar-resize').getBoundingClientRect(); return {x:r.x + r.width / 2,y:r.y + r.height / 2}; })()");
@@ -522,7 +531,22 @@ try {
   await until(() => evaluate("document.querySelector('.message.assistant .task-timing')?.textContent.includes('Duration ')"), 'stopped reply duration');
   assert.equal(await evaluate("document.getElementById('transcript').textContent.includes('This operation was aborted')"), false);
   const historyTiming = await evaluate("[...document.querySelectorAll('.task-timing')].map(node => node.textContent)");
-  assert.equal(await evaluate("[...document.querySelectorAll('.task-timing time')].every(node => node.textContent === new Date(node.dateTime).toLocaleString() && node.dateTime.endsWith('Z'))"), true);
+  assert.equal(await evaluate(`(() => {
+    const pad = number => String(number).padStart(2, '0');
+    return [...document.querySelectorAll('.task-timing time')].every(node => {
+      const date = new Date(node.dateTime);
+      return node.textContent === [pad(date.getDate()), pad(date.getMonth() + 1), date.getFullYear()].join('.') + ', ' +
+        [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':') && node.dateTime.endsWith('Z') && !node.title.includes('/');
+    });
+  })()`), true);
+  assert.equal(await evaluate(`(() => {
+    const prompts = [...document.querySelectorAll('.message.user')];
+    return prompts.length > 0 && prompts.every(prompt => {
+      const start = prompt.nextElementSibling;
+      return !prompt.querySelector('.task-timing') && start.matches('.task-start') &&
+        start.getBoundingClientRect().top >= prompt.getBoundingClientRect().bottom;
+    });
+  })()`), true, 'start time sits outside and immediately below each prompt box');
   await evaluate("document.getElementById('compact').click(); document.getElementById('compact-instructions').value = 'Keep decisions'; document.querySelector('#compact-form button[type=submit]').click()");
   await until(() => f.state.calls.some(c => c[0] === 'compact' && c[1] === 'Keep decisions'), 'compaction');
   f.state.compaction.onComplete({});
