@@ -134,3 +134,25 @@ test('duration formatting handles seconds, minutes and hours', async () => {
   assert.equal(formatDuration(61999), '1m 1s');
   assert.equal(formatDuration(3661000), '1h 1m 1s');
 });
+
+test('run boundaries discard stale transient abort messages and use Pi history', () => {
+  const { pi, ctx, state } = fixture();
+  const bridge = createBridge(pi);
+  bridge.update({ type: 'session_start' }, ctx);
+  const aborted = { role: 'assistant', timestamp: 1000, content: [], stopReason: 'aborted', errorMessage: 'This operation was aborted' };
+  bridge.update({ type: 'message_end', message: aborted }, ctx);
+  // A later message_end hook can replace the content before Pi persists it.
+  state.entries.push({ type: 'message', id: 'a', message: { ...aborted, content: [{ type: 'text', text: 'Partial response' }] } });
+  assert.equal(bridge.current().completed.length, 1);
+  bridge.update({ type: 'agent_end' }, ctx);
+  assert.equal(bridge.current().completed.length, 0);
+  assert.equal(transcriptOf(bridge.current()).length, 1);
+  assert.equal(transcriptOf(bridge.current())[0].text, 'Partial response');
+  for (const boundary of ['agent_settled', 'agent_start']) {
+    bridge.update({ type: 'message_end', message: aborted }, ctx);
+    bridge.update({ type: 'message_update', message: aborted }, ctx);
+    bridge.update({ type: boundary }, ctx);
+    assert.equal(bridge.current().streaming, undefined);
+    assert.equal(bridge.current().completed.length, 0);
+  }
+});

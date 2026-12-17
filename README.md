@@ -300,5 +300,20 @@ The status bar shows **Elapsed** while an agent run is active, and **Duration**
 when it finishes or stops. Thinking and tool execution are included. During the
 next run, **Last duration** retains the previous result. Timing comes from the
 server's monotonic clock and survives browser reloads/reconnections; switching
-sessions or restarting the extension clears it. Runs completed before timing
-was observed are not estimated from message timestamps. Compaction is not timed.
+sessions or restarting the extension clears it. Compaction is not timed.
+
+Each prompt in history also shows **Started**, and its final reply shows
+**Finished** (or **Stopped**) with the task duration. These times come only from
+Pi's session data exposed through the extension API: the prompt entry's UTC
+timestamp, and the final response's request timestamp plus `durationMs` when
+available. Older responses use their persisted entry timestamp for completion.
+This spans the intervening thinking and tool calls and excludes time queued
+before Pi consumes a prompt. The browser displays local dates and times; hovering
+over a time shows its UTC value. History timing survives reloads and session
+switches without additional files, custom entries, or browser storage. Missing
+timestamps and unfinished tasks are not assigned invented completion times.
+
+The prompt stays editable while Pi works or the connection recovers; sending
+requires a connection. Expanding tool details scrolls to the end of the current
+conversation. Stopped replies are marked in their own history, and temporary
+message copies are cleared when a run ends or new work starts.
