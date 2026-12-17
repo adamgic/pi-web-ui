@@ -90,6 +90,15 @@ Prompt history comes from the active session and includes prompts accepted from 
 
 Light and dark appearance follow the OS/browser preference, including live changes. The page fits normal window sizes; the transcript scrolls within its panel. At widths of 440px or less, or heights of 560px or less, vertical page scrolling is enabled.
 
+**BRANCH NAME** appears directly below the working directory when Git information
+is available. It reflects Pi's working directory, independently of the folder
+currently open in the explorer, and refreshes every five seconds. Detached HEAD
+shows the short commit ID. The row is hidden outside Git repositories or when Git
+is unavailable. Pi exposes `getGitBranch()` and `onBranchChange()` to custom
+terminal footers through `ctx.ui.setFooter()`. The browser extension instead uses
+the public `pi.exec()` API for read-only Git commands, preserving the existing
+terminal footer. Polling stops when the web UI closes or its session shuts down.
+
 On desktop, hover over the divider between the sidebar and conversation to see
 the horizontal resize cursor and double-headed arrow. Drag to change their widths.
 The sidebar width is remembered in this browser and constrained to keep the
@@ -302,14 +311,15 @@ next run, **Last duration** retains the previous result. Timing comes from the
 server's monotonic clock and survives browser reloads/reconnections; switching
 sessions or restarting the extension clears it. Compaction is not timed.
 
-Each prompt in history also shows **Started**, and its final reply shows
+Directly below each prompt box, history shows **Started**, and its final reply shows
 **Finished** (or **Stopped**) with the task duration. These times come only from
 Pi's session data exposed through the extension API: the prompt entry's UTC
 timestamp, and the final response's request timestamp plus `durationMs` when
 available. Older responses use their persisted entry timestamp for completion.
 This spans the intervening thinking and tool calls and excludes time queued
-before Pi consumes a prompt. The browser displays local dates and times; hovering
-over a time shows its UTC value. History timing survives reloads and session
+before Pi consumes a prompt. Dates throughout the UI use `DD.MM.YYYY, HH:mm:ss`
+in local time; hovering over a task time shows its UTC value with the same dot
+separators. History timing survives reloads and session
 switches without additional files, custom entries, or browser storage. Missing
 timestamps and unfinished tasks are not assigned invented completion times.
 

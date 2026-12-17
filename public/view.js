@@ -92,3 +92,14 @@ export function formatDuration(milliseconds) {
   const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
   return hours ? `${hours}h ${minutes}m ${seconds % 60}s` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
 }
+
+/** Local display time with consistent day.month.year separators; storage stays UTC. */
+export function formatDateTime(value, timeZone) {
+  const milliseconds = timestampMs(value);
+  if (milliseconds === undefined) return 'Unknown';
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone, day: '2-digit', month: '2-digit', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(milliseconds).map(part => [part.type, part.value]));
+  return `${parts.day}.${parts.month}.${parts.year}, ${parts.hour}:${parts.minute}:${parts.second}`;
+}

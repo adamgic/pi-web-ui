@@ -15,6 +15,7 @@ export function fixture() {
     ui: { notify: (text, level) => state.notices.push({ text, level }), getEditorText: () => state.editor, setEditorText: text => { state.editor = text; } },
   };
   const pi = {
+    exec: async () => ({ code: 0, stdout: 'main\n', stderr: '', killed: false, truncated: false }),
     on: (name, handler) => handlers.set(name, handler),
     registerCommand: (name, command) => commands.set(name, command),
     registerFlag: (name, options) => { if (!flags.has(name)) flags.set(name, options.default); },

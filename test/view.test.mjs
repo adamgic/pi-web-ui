@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { transcriptOf } from '../public/view.js';
+import { transcriptOf, formatDateTime } from '../public/view.js';
 
 const base = Date.parse('2026-12-17T10:00:00Z');
 const iso = offset => new Date(base + offset).toISOString();
@@ -8,6 +8,19 @@ const entry = (id, offset, message) => ({ type: 'message', id, timestamp: iso(of
 const user = (timestamp = base) => ({ role: 'user', content: 'Do the task', timestamp });
 const reply = (timestamp = base + 1000, extra = {}) => ({ role: 'assistant', content: [{ type: 'text', text: 'Done' }], timestamp, stopReason: 'stop', ...extra });
 const view = entries => ({ entries, completed: [], tools: [], busy: false });
+
+test('display dates use dots and local time while respecting timezone date boundaries', () => {
+  const timestamp = '2026-12-17T23:05:09.000Z';
+  assert.equal(formatDateTime(timestamp, 'Europe/Berlin'), '18.12.2026, 00:05:09');
+  assert.equal(formatDateTime(timestamp, 'UTC'), '17.12.2026, 23:05:09');
+  assert.equal(formatDateTime(timestamp, 'America/New_York'), '17.12.2026, 18:05:09');
+  assert.equal(formatDateTime('2026-07-17T23:05:09Z', 'Europe/Berlin'), '18.07.2026, 01:05:09');
+  const local = new Date(timestamp);
+  const pad = number => String(number).padStart(2, '0');
+  assert.equal(formatDateTime(timestamp), `${pad(local.getDate())}.${pad(local.getMonth() + 1)}.${local.getFullYear()}, ${pad(local.getHours())}:${pad(local.getMinutes())}:${pad(local.getSeconds())}`);
+  assert.equal(formatDateTime(undefined), 'Unknown');
+  assert.equal(formatDateTime('invalid'), 'Unknown');
+});
 
 test('history timing comes from Pi UTC data, spans tools, and survives serialization', () => {
   const snapshot = view([

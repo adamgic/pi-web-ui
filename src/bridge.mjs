@@ -16,6 +16,7 @@ export function createBridge(pi, { listSessions: discoverSessions = async () => 
   let compacting = false;
   let closed = true;
   let notices = [];
+  let gitBranch = null;
   const listeners = new Set();
   const publish = () => { for (const listener of listeners) listener(); };
   const notice = message => { notices = [...notices.slice(-2), { level: 'error', message }]; publish(); };
@@ -26,7 +27,7 @@ export function createBridge(pi, { listSessions: discoverSessions = async () => 
       timingSession = sessionId; startedAt = undefined; lastDurationMs = undefined;
     }
     if (event.type === 'session_start' || ctx?.sessionManager.getSessionId() !== context.sessionManager.getSessionId()) {
-      streaming = undefined; completed = []; tools = new Map(); compacting = false; notices = []; closed = false;
+      streaming = undefined; completed = []; tools = new Map(); compacting = false; notices = []; gitBranch = null; closed = false;
     }
     ctx = context;
     // At run boundaries Pi's branch is authoritative. Other message_end hooks can
@@ -71,7 +72,7 @@ export function createBridge(pi, { listSessions: discoverSessions = async () => 
     const displayCwd = ctx.cwd === home ? '~' : ctx.cwd.startsWith(home + sep) ? '~' + ctx.cwd.slice(home.length) : ctx.cwd;
     const firstPrompt = entries.find(entry => entry.type === 'message' && entry.message.role === 'user')?.message;
     return {
-      session: { title: pi.getSessionName() || textContent(firstPrompt?.content).trim().slice(0, 160) || 'pi-web-ui', displayCwd, created: ctx.sessionManager.getHeader()?.timestamp, id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, file: ctx.sessionManager.getSessionFile(), name: pi.getSessionName() || textContent(firstPrompt?.content).trim().slice(0, 160) || 'New session' },
+      session: { title: pi.getSessionName() || textContent(firstPrompt?.content).trim().slice(0, 160) || 'pi-web-ui', displayCwd, gitBranch, created: ctx.sessionManager.getHeader()?.timestamp, id: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, file: ctx.sessionManager.getSessionFile(), name: pi.getSessionName() || textContent(firstPrompt?.content).trim().slice(0, 160) || 'New session' },
       timing: { running: startedAt !== undefined, elapsedMs: startedAt === undefined ? 0 : Math.max(0, now() - startedAt), lastDurationMs },
       entries, completed, streaming, tools: [...tools.values()], models,
       model: ctx.model ? { provider: ctx.model.provider, modelId: ctx.model.id } : undefined,
@@ -158,6 +159,7 @@ export function createBridge(pi, { listSessions: discoverSessions = async () => 
     return { accepted: true };
   }
   return { update, current, execute, listSessions, subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    setGitBranch(branch) { if (!closed && gitBranch !== branch) { gitBranch = branch; publish(); } },
     close() { closed = true; listeners.clear(); streaming = undefined; completed = []; tools.clear(); },
   };
 }
